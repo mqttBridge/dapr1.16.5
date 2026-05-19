@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../../component-metadata-schema.json
+schemaVersion: v1
+type: secretstores
+name: aws.parameterstore
+version: v1
+status: alpha
+title: "AWS SSM Parameter Store"
+urls:
+  - title: Reference
+    url: https://docs.dapr.io/reference/components-reference/supported-secret-stores/aws-parameter-store/
+builtinAuthenticationProfiles:
+  - name: "aws"
+metadata:
+  - name: prefix
+    required: false
+    description: |
+      The SSM Parameter Store prefix to be specified. If specified, it will be 
+      used as the 'BeginsWith' as part of the 'ParameterStringFilter'.
+    example: '"myprefix"'
+    type: string
