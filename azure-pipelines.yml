@@ -1,0 +1,176 @@
+---
+name: $(releaseVersion).$(Rev:r)-$(Date:yyMMdd)
+
+resources:
+  repositories:
+    - repository: devops
+      type: git
+      name: Genix.DevOps.Common
+      ref: develop
+
+trigger:
+  batch: true
+  branches:
+    include:
+      - dev
+      - releases/*/staging
+      - releases/*/stable
+  paths:
+    include:
+      - dapr/**
+      - components-contrib/**
+      - azure-pipelines.yml
+    exclude:
+      - README.md
+      - docs/**
+      - "**/*.md"
+
+parameters:
+  - name: releaseVersion
+    type: string
+    default: "25.3"
+  - name: SonarQubeScan
+    type: string
+    default: "false"
+    values:
+      - "true"
+      - "false"
+  - name: BlackDuckScan
+    type: string
+    default: "false"
+    values:
+      - "true"
+      - "false"
+  - name: MetadefenderScan
+    type: string
+    default: "false"
+    values:
+      - "true"
+      - "false"
+  - name: TrivyScan
+    type: string
+    default: "false"
+    values:
+      - "true"
+      - "false"
+  - name: PushImages
+    type: string
+    default: "true"
+    values:
+      - "true"
+      - "false"
+  - name: SignImage
+    type: string
+    default: "false"
+    values:
+      - "true"
+      - "false"
+
+variables:
+  - group: Devops-Security-Scan-Variables-padidev
+  - group: Genix-Prod-Image-Central-Signing
+
+  - name: RunSonarQubeScan
+    value: ${{ parameters.SonarQubeScan }}
+  - name: RunSynopsysDetect
+    value: ${{ parameters.BlackDuckScan }}
+  - name: RunMetadefenderScan
+    value: ${{ parameters.MetadefenderScan }}
+  - name: RunTrivyScan
+    value: ${{ parameters.TrivyScan }}
+  - name: RunPushImages
+    value: ${{ parameters.PushImages }}
+  - name: RunSignImage
+    value: ${{ parameters.SignImage }}
+  - name: releaseVersion
+    value: ${{ parameters.releaseVersion }}
+  - name: description
+    value: $(Build.SourceBranchName)_$(Build.BuildNumber)
+
+  - name: dockerFile
+    value: dapr/Dockerfile-pipeline
+  - name: imageName
+    value: edgeai/dapr
+  - name: metaTrivyName
+    value: EdgeAI-Dapr
+  - name: blackDuckProjectName
+    value: Abb.Genix.EdgeAI.Dapr
+  - name: compName
+    value: edgeai-dapr
+
+stages:
+  - stage: BUILD
+    displayName: Build
+    jobs:
+      - job: GO_BUILD_AND_UNITTEST
+        displayName: Build Go Binaries and Run Unit Tests
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: GoTool@0
+            displayName: Set up Go 1.23
+            inputs:
+              version: "1.23"
+
+          - script: |
+              cd $(Build.SourcesDirectory)/dapr
+              go mod download
+            displayName: Download Go Modules (dapr)
+            workingDirectory: $(Build.SourcesDirectory)
+
+          - script: |
+              cd $(Build.SourcesDirectory)/dapr
+              make test
+            displayName: Run Unit Tests
+            continueOnError: true
+
+          - task: PublishTestResults@2
+            displayName: Publish Test Results
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: "**/*-test-report.xml"
+              searchFolder: $(Build.SourcesDirectory)
+              failTaskOnFailedTests: false
+
+      - template: genix/templates/push-image-to-acr.yml@devops
+        parameters:
+          jobName: PUSH_IMAGES_TO_ACR
+          dependsOn: GO_BUILD_AND_UNITTEST
+          dockerFile: $(dockerFile)
+          imageName: $(imageName)
+
+  - stage: SECURITYSCAN
+    dependsOn: BUILD
+    displayName: Security Scans
+    condition: >
+      and(
+        succeeded(),
+        or(
+          eq(variables['RunSignImage'], 'true'),
+          eq(variables['RunTrivyScan'], 'true'),
+          eq(variables['RunMetadefenderScan'], 'true'),
+          eq(variables['RunSynopsysDetect'], 'true'),
+          in(variables['Build.SourceBranchName'], 'dev', 'staging', 'stable')
+        )
+      )
+    jobs:
+      - template: genix/templates/metadefender-scan.yml@devops
+        parameters:
+          scanMdTyName: $(metaTrivyName)
+
+      - template: genix/templates/trivy-scan.yml@devops
+        parameters:
+          imageName: $(imageName)
+          scanMdTyName: $(metaTrivyName)
+
+  - stage: SIGNIMAGE
+    displayName: Image Signing
+    dependsOn: SECURITYSCAN
+    condition: and(succeeded(), in(variables['Build.SourceBranchName'], 'stable'))
+    jobs:
+      - template: genix/templates/image-signing-template.yml@devops
+        parameters:
+          jobName: PUSH_SIGNED_IMAGES_TO_ACR
+          imageName: $(imageName)
+          compName: $(compName)
