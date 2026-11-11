@@ -1,0 +1,15 @@
+.git
+**/.git
+**/dist
+**/node_modules
+**/.devcontainer
+**/*.old
+**/*.bak
+**/*.working
+**/*.fix
+**/*.cached
+**/*.swp
+*.crt
+*.pem
+Dockerfile
+.dockerignore
