@@ -13,6 +13,9 @@
 #   verify [target]     Show brotli + components-contrib versions inside daprd
 #   push [target|all]   Push image(s) to the registry
 #
+# Builds are DEBUG by default (no optimizations, symbols kept, for dlv).
+# Release build:  DEBUG=0 ./build-dapr.sh build all
+#
 # Override any setting below via environment, e.g.:
 #   TAG=1.16.5-custom-brotli2 ./build-dapr.sh build all
 
@@ -23,6 +26,7 @@ TAG="${TAG:-1.16.5-custom-brotli}"
 GO_VERSION="${GO_VERSION:-1.23.6}"
 BROTLI_VERSION="${BROTLI_VERSION:-v1.2.7}"
 EXTRA_GO_GET="${EXTRA_GO_GET:-github.com/choleraehyq/pid@v0.0.24}"
+DEBUG="${DEBUG:-1}"
 ALL_TARGETS="daprd placement operator injector sentry scheduler"
 
 cd "$(dirname "$0")"
@@ -91,12 +95,15 @@ case "$cmd" in
     echo "go.mod versions being built:"
     grep -H -E 'andybalholm/brotli|choleraehyq/pid' dapr/go.mod components-contrib/go.mod || true
     commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    if [ "$DEBUG" = "1" ]; then echo "Build mode: DEBUG (-N -l, symbols kept)"
+    else echo "Build mode: RELEASE (optimized, stripped)"; fi
     for t in $(targets "${1:-}"); do
       echo "=== building $REGISTRY/$t:$TAG ==="
       docker build --target "$t" \
         --secret id=corp_ca,src="$CA_FILE" \
         --build-arg GO_VERSION="$GO_VERSION" \
         --build-arg GIT_COMMIT="$commit" \
+        --build-arg DEBUG="$DEBUG" \
         -t "$REGISTRY/$t:$TAG" .
     done
     ;;
@@ -114,6 +121,6 @@ case "$cmd" in
     ;;
 
   help|*)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"
     ;;
 esac
